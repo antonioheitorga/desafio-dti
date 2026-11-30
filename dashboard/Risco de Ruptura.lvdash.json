@@ -1,0 +1,987 @@
+{
+  "datasets": [
+    {
+      "name": "2f696d92",
+      "displayName": "ds_risco",
+      "queryLines": [
+        "-- ---------- ds_risco (dataset principal: KPIs, tabela, gráficos) ----------\r\n",
+        "SELECT\r\n",
+        "  dt_referencia,\r\n",
+        "  nm_produto, cd_produto, nm_categoria, nm_marca,\r\n",
+        "  sg_cd, nm_cd,\r\n",
+        "  nm_fornecedor_principal, qtd_prazo_entrega_dias,\r\n",
+        "  ds_classe_risco, nr_ordem_risco, ds_motivo_risco,\r\n",
+        "  qtd_estoque_disponivel, qtd_demanda_diaria_base, qtd_cobertura_dias,\r\n",
+        "  qtd_ponto_reposicao, qtd_compra_aberta, qtd_compra_atrasada, dt_proxima_entrega_no_prazo,\r\n",
+        "  qtd_sugerida_compra, qtd_giro_anualizado,\r\n",
+        "  -- colunas 0/1 para os contadores respeitarem os filtros\r\n",
+        "  CASE WHEN ds_classe_risco = 'alto'  THEN 1 ELSE 0 END AS qtd_risco_alto,\r\n",
+        "  CASE WHEN ds_classe_risco = 'medio' THEN 1 ELSE 0 END AS qtd_risco_medio,\r\n",
+        "  CASE WHEN fl_em_ruptura             THEN 1 ELSE 0 END AS qtd_em_ruptura,\r\n",
+        "  CASE WHEN fl_depende_compra_atrasada AND ds_classe_risco <> 'baixo' THEN 1 ELSE 0 END AS qtd_risco_com_compra_atrasada\r\n",
+        "FROM desafio_estoque.gold.risco_ruptura_produto_cd;"
+      ]
+    },
+    {
+      "name": "ed4539b3",
+      "displayName": "ds_compras_atrasadas",
+      "queryLines": [
+        "-- ---------- ds_compras_atrasadas ----------\r\n",
+        "SELECT\r\n",
+        "  c.cd_pedido_compra, c.sg_cd, c.nm_fornecedor AS nm_fornecedor_principal,\r\n",
+        "  p.nm_produto, p.nm_categoria,\r\n",
+        "  c.dt_prevista_entrega, c.qtd_dias_atraso, c.qtd_a_receber, c.vl_a_receber\r\n",
+        "FROM desafio_estoque.gold.compras_abertas c\r\n",
+        "JOIN desafio_estoque.gold.dim_produto p ON p.id_produto = c.id_produto\r\n",
+        "WHERE c.fl_atrasado;"
+      ]
+    },
+    {
+      "name": "e7f02606",
+      "displayName": "ds_fornecedores",
+      "queryLines": [
+        "-- ---------- ds_fornecedores ----------\r\n",
+        "SELECT\r\n",
+        "  nm_fornecedor AS nm_fornecedor_principal,\r\n",
+        "  nr_itens_recebidos, qtd_prazo_real_medio_dias, qtd_atraso_medio_dias,\r\n",
+        "  pc_itens_no_prazo, pc_itens_entrega_parcial, nr_itens_atrasados_hoje\r\n",
+        "FROM desafio_estoque.gold.desempenho_fornecedor\r\n",
+        "WHERE nr_itens_recebidos >= 20;   -- evita ranking distorcido por fornecedor com poucas entregas"
+      ]
+    },
+    {
+      "name": "a63565cb",
+      "displayName": "ds_demanda_semanal",
+      "queryLines": [
+        "SELECT\r\n",
+        "  date_trunc('WEEK', d.dt_demanda) AS dt_semana,\r\n",
+        "  p.nm_categoria, d.sg_cd,\r\n",
+        "  sum(d.qtd_demandada)    AS qtd_demandada,\r\n",
+        "  sum(d.qtd_nao_entregue) AS qtd_nao_entregue\r\n",
+        "FROM desafio_estoque.gold.fato_demanda_diaria d\r\n",
+        "JOIN desafio_estoque.gold.dim_produto p ON p.id_produto = d.id_produto\r\n",
+        "WHERE d.dt_demanda > (SELECT max(dt_referencia) FROM desafio_estoque.gold.risco_ruptura_produto_cd) - INTERVAL 182 DAYS\r\n",
+        "GROUP BY ALL;"
+      ]
+    },
+    {
+      "name": "3d0eee12",
+      "displayName": "ds_fornecedores_menos_pontuais",
+      "queryLines": [
+        "SELECT nm_fornecedor AS nm_fornecedor_principal, pc_itens_no_prazo, qtd_atraso_medio_dias, nr_itens_recebidos\r\n",
+        "FROM desafio_estoque.gold.desempenho_fornecedor\r\n",
+        "WHERE nr_itens_recebidos >= 20\r\n",
+        "ORDER BY pc_itens_no_prazo ASC\r\n",
+        "LIMIT 15"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "9a62b7df",
+      "displayName": "Visão Geral",
+      "layout": [
+        {
+          "widget": {
+            "name": "em-ruptura-agora",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "2f696d92",
+                  "fields": [
+                    {
+                      "name": "sum(qtd_em_ruptura)",
+                      "expression": "SUM(`qtd_em_ruptura`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Em ruptura agora",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(qtd_em_ruptura)"
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "78900571",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "2f696d92",
+                  "fields": [
+                    {
+                      "name": "sum(qtd_risco_alto)",
+                      "expression": "SUM(`qtd_risco_alto`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Risco alto",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(qtd_risco_alto)"
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 0,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "0031f4e4",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "2f696d92",
+                  "fields": [
+                    {
+                      "name": "sum(qtd_risco_medio)",
+                      "expression": "SUM(`qtd_risco_medio`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Risco médio",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(qtd_risco_medio)"
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 0,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "84ad0e1c",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "2f696d92",
+                  "fields": [
+                    {
+                      "name": "sum(qtd_risco_com_compra_atrasada)",
+                      "expression": "SUM(`qtd_risco_com_compra_atrasada`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "**Risco com compra atrasada**",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(qtd_risco_com_compra_atrasada)"
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 0,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "risco-por-centro-distribuicao",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "2f696d92",
+                  "fields": [
+                    {
+                      "name": "sg_cd",
+                      "expression": "`sg_cd`"
+                    },
+                    {
+                      "name": "sum(qtd_risco_alto)",
+                      "expression": "SUM(`qtd_risco_alto`)"
+                    },
+                    {
+                      "name": "sum(qtd_risco_medio)",
+                      "expression": "SUM(`qtd_risco_medio`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Risco por centro de distribuição",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "mark": {
+                "colors": [
+                  {
+                    "themeColorType": "visualizationColors",
+                    "position": 4
+                  },
+                  {
+                    "themeColorType": "visualizationColors",
+                    "position": 2
+                  }
+                ]
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sg_cd",
+                  "axis": {
+                    "title": "CD"
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "sum(qtd_risco_alto)",
+                      "displayName": "Risco alto"
+                    },
+                    {
+                      "fieldName": "sum(qtd_risco_medio)",
+                      "displayName": "Risco medio"
+                    }
+                  ],
+                  "axis": {
+                    "title": "Produtos em risco "
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "produtos-em-risco-o-que-fazer",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "2f696d92",
+                  "fields": [
+                    {
+                      "name": "nm_produto",
+                      "expression": "`nm_produto`"
+                    },
+                    {
+                      "name": "sg_cd",
+                      "expression": "`sg_cd`"
+                    },
+                    {
+                      "name": "ds_classe_risco",
+                      "expression": "`ds_classe_risco`"
+                    },
+                    {
+                      "name": "qtd_estoque_disponivel",
+                      "expression": "`qtd_estoque_disponivel`"
+                    },
+                    {
+                      "name": "qtd_demanda_diaria_base",
+                      "expression": "`qtd_demanda_diaria_base`"
+                    },
+                    {
+                      "name": "qtd_cobertura_dias",
+                      "expression": "`qtd_cobertura_dias`"
+                    },
+                    {
+                      "name": "qtd_prazo_entrega_dias",
+                      "expression": "`qtd_prazo_entrega_dias`"
+                    },
+                    {
+                      "name": "qtd_sugerida_compra",
+                      "expression": "`qtd_sugerida_compra`"
+                    },
+                    {
+                      "name": "dt_proxima_entrega_no_prazo",
+                      "expression": "`dt_proxima_entrega_no_prazo`"
+                    },
+                    {
+                      "name": "ds_motivo_risco",
+                      "expression": "`ds_motivo_risco`"
+                    },
+                    {
+                      "name": "nr_ordem_risco",
+                      "expression": "`nr_ordem_risco`"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`ds_classe_risco` IN ('alto', 'medio')"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "direction": "ASC",
+                      "expression": "`nr_ordem_risco`"
+                    },
+                    {
+                      "direction": "DESC",
+                      "expression": "`qtd_demanda_diaria_base`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "showDescription": true,
+                "title": {
+                  "value": "Produtos em risco: o que fazer",
+                  "fields": []
+                },
+                "description": {
+                  "value": "Risco alto e médio por produto e CD, ordenado pelos que mais vendem. A coluna Motivo explica a classificação e Comprar sugere a quantidade.",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "nm_produto",
+                    "displayName": "Produto"
+                  },
+                  {
+                    "fieldName": "sg_cd",
+                    "displayName": "CD"
+                  },
+                  {
+                    "fieldName": "ds_classe_risco",
+                    "displayName": "Risco"
+                  },
+                  {
+                    "fieldName": "qtd_estoque_disponivel",
+                    "displayName": "Estoque disponivel"
+                  },
+                  {
+                    "fieldName": "qtd_demanda_diaria_base",
+                    "displayName": "Vende/Dia"
+                  },
+                  {
+                    "fieldName": "qtd_cobertura_dias",
+                    "displayName": "Cobertura (dias)"
+                  },
+                  {
+                    "fieldName": "qtd_prazo_entrega_dias",
+                    "displayName": "Prazo fornecedor (dias)"
+                  },
+                  {
+                    "fieldName": "qtd_sugerida_compra",
+                    "displayName": "Comprar (un)"
+                  },
+                  {
+                    "fieldName": "dt_proxima_entrega_no_prazo",
+                    "displayName": "Próxima entrega"
+                  },
+                  {
+                    "fieldName": "ds_motivo_risco",
+                    "displayName": "\tMotivo"
+                  },
+                  {
+                    "fieldName": "nr_ordem_risco"
+                  }
+                ],
+                "rowOrder": [
+                  {
+                    "by": "column",
+                    "field": {
+                      "index": 10
+                    }
+                  },
+                  {
+                    "by": "column-reversed",
+                    "field": {
+                      "index": 4
+                    }
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 12,
+            "height": 10
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "8cc96882",
+      "displayName": "Compras e fornecedores",
+      "layout": [
+        {
+          "widget": {
+            "name": "compras-atrasadas",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ed4539b3",
+                  "fields": [
+                    {
+                      "name": "cd_pedido_compra",
+                      "expression": "`cd_pedido_compra`"
+                    },
+                    {
+                      "name": "nm_fornecedor_principal",
+                      "expression": "`nm_fornecedor_principal`"
+                    },
+                    {
+                      "name": "nm_produto",
+                      "expression": "`nm_produto`"
+                    },
+                    {
+                      "name": "sg_cd",
+                      "expression": "`sg_cd`"
+                    },
+                    {
+                      "name": "dt_prevista_entrega",
+                      "expression": "`dt_prevista_entrega`"
+                    },
+                    {
+                      "name": "qtd_dias_atraso",
+                      "expression": "`qtd_dias_atraso`"
+                    },
+                    {
+                      "name": "qtd_a_receber",
+                      "expression": "`qtd_a_receber`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "direction": "DESC",
+                      "expression": "`qtd_dias_atraso`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "**Compras atrasadas**",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "cd_pedido_compra",
+                    "displayName": "Pedido"
+                  },
+                  {
+                    "fieldName": "nm_fornecedor_principal",
+                    "displayName": "Fornecedor"
+                  },
+                  {
+                    "fieldName": "nm_produto",
+                    "displayName": "Produto"
+                  },
+                  {
+                    "fieldName": "sg_cd",
+                    "displayName": "CD"
+                  },
+                  {
+                    "fieldName": "dt_prevista_entrega",
+                    "displayName": "Entrega prevista"
+                  },
+                  {
+                    "fieldName": "qtd_dias_atraso",
+                    "displayName": "\tDias de atraso"
+                  },
+                  {
+                    "fieldName": "qtd_a_receber",
+                    "displayName": "\tQtd. a receber"
+                  }
+                ],
+                "rowOrder": [
+                  {
+                    "by": "column-reversed",
+                    "field": {
+                      "index": 5
+                    }
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "pontualidade-fornecedores-entregas-prazo",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "3d0eee12",
+                  "fields": [
+                    {
+                      "name": "avg(pc_itens_no_prazo)",
+                      "expression": "AVG(`pc_itens_no_prazo`)"
+                    },
+                    {
+                      "name": "nm_fornecedor_principal",
+                      "expression": "`nm_fornecedor_principal`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "**Pontualidade dos fornecedores (% de entregas no prazo)**",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "avg(pc_itens_no_prazo)",
+                  "displayName": "% de entregas no prazo.",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "nm_fornecedor_principal",
+                  "displayName": "Fornecedor",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 11,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "12258b24",
+      "displayName": "Global Filters",
+      "layout": [
+        {
+          "widget": {
+            "name": "categoria",
+            "queries": [
+              {
+                "name": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4a991715b59d7ad4d3f149dbb8_nm_categoria",
+                "query": {
+                  "datasetName": "2f696d92",
+                  "fields": [
+                    {
+                      "name": "nm_categoria",
+                      "expression": "`nm_categoria`"
+                    },
+                    {
+                      "name": "nm_categoria_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae41710acade8f009a45ceea3_nm_categoria",
+                "query": {
+                  "datasetName": "ed4539b3",
+                  "fields": [
+                    {
+                      "name": "nm_categoria",
+                      "expression": "`nm_categoria`"
+                    },
+                    {
+                      "name": "nm_categoria_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae5321ba4b1ffe6eecf607646_nm_categoria",
+                "query": {
+                  "datasetName": "a63565cb",
+                  "fields": [
+                    {
+                      "name": "nm_categoria",
+                      "expression": "`nm_categoria`"
+                    },
+                    {
+                      "name": "nm_categoria_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Categoria\n<p>&nbsp;</p>\n",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "nm_categoria",
+                    "queryName": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4a991715b59d7ad4d3f149dbb8_nm_categoria"
+                  },
+                  {
+                    "fieldName": "nm_categoria",
+                    "queryName": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae41710acade8f009a45ceea3_nm_categoria"
+                  },
+                  {
+                    "fieldName": "nm_categoria",
+                    "queryName": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae5321ba4b1ffe6eecf607646_nm_categoria"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "cd",
+            "queries": [
+              {
+                "name": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4a991715b59d7ad4d3f149dbb8_sg_cd",
+                "query": {
+                  "datasetName": "2f696d92",
+                  "fields": [
+                    {
+                      "name": "sg_cd",
+                      "expression": "`sg_cd`"
+                    },
+                    {
+                      "name": "sg_cd_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae41710acade8f009a45ceea3_sg_cd",
+                "query": {
+                  "datasetName": "ed4539b3",
+                  "fields": [
+                    {
+                      "name": "sg_cd",
+                      "expression": "`sg_cd`"
+                    },
+                    {
+                      "name": "sg_cd_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae5321ba4b1ffe6eecf607646_sg_cd",
+                "query": {
+                  "datasetName": "a63565cb",
+                  "fields": [
+                    {
+                      "name": "sg_cd",
+                      "expression": "`sg_cd`"
+                    },
+                    {
+                      "name": "sg_cd_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "CD",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "sg_cd",
+                    "queryName": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4a991715b59d7ad4d3f149dbb8_sg_cd"
+                  },
+                  {
+                    "fieldName": "sg_cd",
+                    "queryName": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae41710acade8f009a45ceea3_sg_cd"
+                  },
+                  {
+                    "fieldName": "sg_cd",
+                    "queryName": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae5321ba4b1ffe6eecf607646_sg_cd"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "fornecedor",
+            "queries": [
+              {
+                "name": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4a991715b59d7ad4d3f149dbb8_nm_fornecedor_principal",
+                "query": {
+                  "datasetName": "2f696d92",
+                  "fields": [
+                    {
+                      "name": "nm_fornecedor_principal",
+                      "expression": "`nm_fornecedor_principal`"
+                    },
+                    {
+                      "name": "nm_fornecedor_principal_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae41710acade8f009a45ceea3_nm_fornecedor_principal",
+                "query": {
+                  "datasetName": "ed4539b3",
+                  "fields": [
+                    {
+                      "name": "nm_fornecedor_principal",
+                      "expression": "`nm_fornecedor_principal`"
+                    },
+                    {
+                      "name": "nm_fornecedor_principal_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae4bc16ab83d54f173e681c35_nm_fornecedor_principal",
+                "query": {
+                  "datasetName": "e7f02606",
+                  "fields": [
+                    {
+                      "name": "nm_fornecedor_principal",
+                      "expression": "`nm_fornecedor_principal`"
+                    },
+                    {
+                      "name": "nm_fornecedor_principal_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Fornecedor",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "nm_fornecedor_principal",
+                    "queryName": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4a991715b59d7ad4d3f149dbb8_nm_fornecedor_principal"
+                  },
+                  {
+                    "fieldName": "nm_fornecedor_principal",
+                    "queryName": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae41710acade8f009a45ceea3_nm_fornecedor_principal"
+                  },
+                  {
+                    "fieldName": "nm_fornecedor_principal",
+                    "queryName": "dashboards/01f1ec4a79ea11999ee2c1bef906e0cc/datasets/01f1ec4ae4bc16ab83d54f173e681c35_nm_fornecedor_principal"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 1,
+            "height": 2
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_GLOBAL_FILTERS",
+      "layoutVersion": "GRID_V1"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}
