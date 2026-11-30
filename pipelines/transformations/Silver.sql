@@ -142,35 +142,40 @@ COLUMNS * EXCEPT (_arquivo_origem)
 STORED AS SCD TYPE 2
 TRACK HISTORY ON id_fornecedor, vl_preco_compra, qtd_lote_minimo, qtd_prazo_entrega_dias, nr_prioridade;
 
--- ---------- parceiro (res_partner) — contém PII ----------
+-- ---------- parceiro (res_partner) — ANONIMIZADO (LGPD, item 8.4) ----------
+-- Regra exigida pela dti ("mascare ou anonimize na camada intermediária"):
+--   * empresa (is_company): nome e CNPJ mantidos (não são dado pessoal; a gold usa o nome do fornecedor);
+--   * pessoa física (consumidor final, contato, funcionário): nome trocado por "Pessoa <id>";
+--   * documento: só o hash SHA-256 dos dígitos (permite achar cadastro duplicado sem expor o número);
+--   * e-mail, telefone, logradouro, bairro, CEP e cargo: não passam para a silver.
+-- O dado original fica apenas na bronze, de acesso restrito (sql/05_privacidade_e_catalogo.sql).
 CREATE OR REPLACE TEMPORARY VIEW v_parceiro AS
 SELECT
   id                                                       AS id_parceiro,
-  trim(name)                                               AS nm_parceiro,
-  complete_name                                            AS nm_parceiro_completo,
+  CASE WHEN is_company THEN trim(name)
+       ELSE concat('Pessoa ', id) END                      AS nm_parceiro,
+  CASE WHEN is_company THEN complete_name
+       ELSE concat('Pessoa ', id) END                      AS nm_parceiro_completo,
   type                                                     AS tp_contato,
   parent_id                                                AS id_empresa_pai,
   is_company                                               AS fl_pessoa_juridica,
-  nullif(regexp_replace(vat, '[^0-9]', ''), '')            AS nr_documento,
-  CASE WHEN nullif(regexp_replace(vat, '[^0-9]', ''), '') IS NULL THEN NULL   -- sem documento
+  CASE WHEN nullif(regexp_replace(vat, '[^0-9]', ''), '') IS NULL THEN NULL
+       ELSE sha2(regexp_replace(vat, '[^0-9]', ''), 256) END   AS cd_documento_hash,
+  CASE WHEN nullif(regexp_replace(vat, '[^0-9]', ''), '') IS NULL THEN NULL
        WHEN length(regexp_replace(vat, '[^0-9]', '')) = 11 THEN 'CPF'
        WHEN length(regexp_replace(vat, '[^0-9]', '')) = 14 THEN 'CNPJ'
        ELSE 'INVALIDO' END                                 AS tp_documento,
-  lower(trim(email))                                       AS ds_email,
-  -- telefone: só dígitos, sem o DDI 55
-  CASE WHEN length(regexp_replace(phone, '[^0-9]', '')) > 11
-            AND regexp_replace(phone, '[^0-9]', '') LIKE '55%'
-       THEN substr(regexp_replace(phone, '[^0-9]', ''), 3)
-       ELSE nullif(regexp_replace(phone, '[^0-9]', ''), '') END AS nr_telefone,
-  street                                                   AS ds_logradouro,
-  street2                                                  AS nm_bairro,
+  CASE WHEN is_company AND length(regexp_replace(vat, '[^0-9]', '')) = 14
+       THEN regexp_replace(vat, '[^0-9]', '') END          AS nr_cnpj,
+  nullif(trim(email), '') IS NOT NULL                      AS fl_possui_email,
+  substr(CASE WHEN length(regexp_replace(phone, '[^0-9]', '')) > 11
+                   AND regexp_replace(phone, '[^0-9]', '') LIKE '55%'
+              THEN substr(regexp_replace(phone, '[^0-9]', ''), 3)
+              ELSE regexp_replace(phone, '[^0-9]', '') END, 1, 2) AS nr_ddd,
   city                                                     AS nm_cidade_origem,
-  -- cidade normalizada: sem espaços nas pontas, sem sufixo "-PA", maiúscula, sem acento
   translate(upper(regexp_replace(trim(city), '(?i)\\s*[-/]\\s*PA$', '')),
             'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇ', 'AAAAAEEEEIIIIOOOOOUUUUC')  AS nm_cidade,
   state_id                                                 AS id_estado,
-  nullif(regexp_replace(zip, '[^0-9]', ''), '')            AS nr_cep,
-  function                                                 AS ds_cargo,
   ref                                                      AS cd_parceiro,
   customer_rank > 0                                        AS fl_cliente,
   supplier_rank > 0                                        AS fl_fornecedor,
@@ -183,11 +188,12 @@ SELECT
 FROM STREAM(desafio_estoque.bronze.res_partner);
 
 CREATE OR REFRESH STREAMING TABLE desafio_estoque.silver.parceiro (
-  CONSTRAINT documento_valido EXPECT (tp_documento IS NULL OR tp_documento <> 'INVALIDO'),
-  CONSTRAINT documento_informado_pj EXPECT (NOT fl_pessoa_juridica OR nr_documento IS NOT NULL)
+  CONSTRAINT documento_valido       EXPECT (tp_documento IS NULL OR tp_documento <> 'INVALIDO'),
+  CONSTRAINT documento_informado_pj EXPECT (NOT fl_pessoa_juridica OR cd_documento_hash IS NOT NULL),
+  CONSTRAINT pessoa_fisica_anonima  EXPECT (fl_pessoa_juridica OR nm_parceiro = concat('Pessoa ', id_parceiro)) ON VIOLATION FAIL UPDATE
 )
-COMMENT 'SILVER · cadastros · Clientes (fl_cliente), fornecedores (fl_fornecedor), contatos e funcionários. Documento, telefone, CEP e cidade normalizados. CONTÉM PII (nome de pessoa física, CPF/CNPJ, e-mail, telefone, endereço): acesso protegido por column masks.'
-TBLPROPERTIES ('camada' = 'silver', 'dominio' = 'cadastros', 'pii' = 'true', 'delta.feature.timestampNtz' = 'supported');
+COMMENT 'SILVER · cadastros · Clientes, fornecedores, contatos e funcionários, ANONIMIZADOS: pessoa física aparece como "Pessoa <id>"; documento só como hash SHA-256 (cd_documento_hash, permite achar duplicados); e-mail, telefone, endereço e cargo não passam para esta camada. Empresas mantêm nome e CNPJ.'
+TBLPROPERTIES ('camada' = 'silver', 'dominio' = 'cadastros', 'pii' = 'anonimizado', 'delta.feature.timestampNtz' = 'supported');
 
 CREATE FLOW cdc_parceiro AS AUTO CDC INTO desafio_estoque.silver.parceiro
 FROM stream(v_parceiro)
@@ -195,15 +201,17 @@ KEYS (id_parceiro)
 SEQUENCE BY struct(carga, dh_alteracao_utc)
 STORED AS SCD TYPE 1;
 
--- ---------- usuario (res_users) ----------
+-- ---------- usuario (res_users) — login mascarado ----------
 CREATE OR REPLACE TEMPORARY VIEW v_usuario AS
-SELECT id AS id_usuario, lower(trim(login)) AS ds_login, partner_id AS id_parceiro,
+SELECT id AS id_usuario,
+       concat(left(lower(trim(login)), 1), '***@', substring_index(lower(trim(login)), '@', -1)) AS ds_login_mascarado,
+       partner_id AS id_parceiro,
        active AS fl_ativo, share AS fl_usuario_portal, carga, _arquivo_origem
 FROM STREAM(desafio_estoque.bronze.res_users);
 
 CREATE OR REFRESH STREAMING TABLE desafio_estoque.silver.usuario
-COMMENT 'SILVER · cadastros · Usuários do ERP (vendedores e compradores). O nome está em parceiro (id_parceiro). ds_login é PII (e-mail do funcionário).'
-TBLPROPERTIES ('camada' = 'silver', 'dominio' = 'cadastros', 'pii' = 'true');
+COMMENT 'SILVER · cadastros · Usuários do ERP (vendedores e compradores). Login mascarado (primeira letra + domínio); o nome está em parceiro (id_parceiro), também anonimizado.'
+TBLPROPERTIES ('camada' = 'silver', 'dominio' = 'cadastros', 'pii' = 'anonimizado');
 
 CREATE FLOW cdc_usuario AS AUTO CDC INTO desafio_estoque.silver.usuario
 FROM stream(v_usuario) KEYS (id_usuario) SEQUENCE BY carga STORED AS SCD TYPE 1;
