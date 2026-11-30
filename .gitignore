@@ -1,0 +1,6 @@
+# Dados nunca vão para o repositório (ficam no Volume do Unity Catalog)
+*.parquet
+*.zip
+# Credenciais locais da Databricks CLI
+.databricks/
+.databrickscfg
