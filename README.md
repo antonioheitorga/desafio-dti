@@ -432,6 +432,12 @@ desafio-dti/
         <sub><b>@paulorsf29</b></sub>
       </a>
     </td>
+    <td align="center">
+      <a href="https://github.com/Rafael-V-N">
+        <img src="https://github.com/Rafael-V-N.png" width="100px;" alt="Foto de perfil"/><br>
+        <sub><b>@Rafael-V-N</b></sub>
+      </a>
+    </td>
   </tr>
 </table>
 
