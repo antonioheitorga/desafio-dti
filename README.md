@@ -1,64 +1,339 @@
-# Giro de Estoque e Ruptura — Desafio dti Digital × Databricks (CESUPA 2026.2)
+<div align="center">
 
-Lakehouse no **Databricks Free Edition** que responde: **quais produtos vão faltar nas próximas semanas, em cada centro de distribuição, e o que fazer?**
-Fonte: extração do ERP (formato Odoo 19) da *Distribuidora Igarapé*, atacadista paraense fictícia — 4 CDs (Belém, Castanhal, Marabá, Santarém), jan/2023 a 30/09/2026.
+# 📦 Giro de Estoque e Ruptura
 
-> **Dados 100% fictícios**, fornecidos pela dti. Mesmo assim, campos que simulam dado pessoal (nome, CPF/CNPJ, e-mail, telefone, endereço) são tratados como PII: ficam só na silver, marcados com `pii = true`, e nunca chegam à gold, ao dashboard ou ao Genie. Nenhum dado real é usado ou deve ser colocado neste projeto. Os arquivos de dados não fazem parte do repositório.
+### Lakehouse no Databricks que antecipa **quais produtos vão faltar, em qual centro de distribuição, e o que fazer**
 
-## Arquitetura
+*Desafio dti digital × Databricks · CESUPA 2026.2*
 
+<br>
+
+![Databricks](https://img.shields.io/badge/Databricks-Free_Edition-FF3621?style=for-the-badge&logo=databricks&logoColor=white)
+![SQL](https://img.shields.io/badge/SQL-Lakeflow_Declarative-4479A1?style=for-the-badge&logo=databricks&logoColor=white)
+![Python](https://img.shields.io/badge/Python-Notebook-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![Delta Lake](https://img.shields.io/badge/Delta_Lake-Unity_Catalog-00ADD4?style=for-the-badge&logo=delta&logoColor=white)
+
+![Status](https://img.shields.io/badge/status-concluído-success?style=flat-square)
+![LGPD](https://img.shields.io/badge/LGPD-PII_anonimizada-blueviolet?style=flat-square)
+![ADRs](https://img.shields.io/badge/ADRs-31_decisões-informational?style=flat-square)
+![Dados](https://img.shields.io/badge/dados-100%25_fictícios-lightgrey?style=flat-square)
+
+[Visão geral](#-visão-geral) •
+[Resultados](#-resultados) •
+[Arquitetura](#%EF%B8%8F-arquitetura) •
+[Previsão de demanda](#-previsão-de-demanda) •
+[Como reproduzir](#-como-reproduzir) •
+[Documentação](#-documentação)
+
+</div>
+
+---
+
+## 📋 Sumário
+
+- [Visão geral](#-visão-geral)
+- [Resultados](#-resultados)
+- [Arquitetura](#%EF%B8%8F-arquitetura)
+- [O que cada camada resolve](#-o-que-cada-camada-resolve)
+- [Orquestração](#-orquestração)
+- [Previsão de demanda](#-previsão-de-demanda)
+- [Consumo: Dashboard e Genie](#-consumo-dashboard-e-genie)
+- [Privacidade (LGPD)](#-privacidade-lgpd)
+- [Stack](#-stack)
+- [Estrutura do repositório](#-estrutura-do-repositório)
+- [Como reproduzir](#-como-reproduzir)
+- [Documentação](#-documentação)
+- [Autor](#-autor)
+
+---
+
+## 🎯 Visão geral
+
+A **Distribuidora Igarapé** é uma atacadista paraense fictícia com **4 centros de distribuição** (Belém, Castanhal, Marabá e Santarém). A partir de uma extração do seu ERP (formato **Odoo 19**, jan/2023 a 30/09/2026), este projeto responde a uma pergunta de negócio:
+
+> **Quais produtos apresentam risco de ruptura nas próximas semanas, em cada centro de distribuição, considerando o giro histórico, o estoque atual e as compras em aberto?**
+
+Para isso, construí um lakehouse completo usando apenas recursos nativos do Databricks:
+
+- ✅ **Ingestão incremental** de lotes do ERP com Auto Loader
+- ✅ **Pipeline medalhão** (bronze → silver → gold) em SQL declarativo, com expectations de qualidade
+- ✅ **Classe de risco explicável** por produto × CD, com motivo em texto e quantidade sugerida de compra
+- ✅ **Orquestração orientada a eventos**, que barra lotes ruins antes de chegarem ao dashboard
+- ✅ **Previsão de demanda** com `ai_forecast`, validada por backtest contra a regra atual
+- ✅ **Dashboard AI/BI** em formato storytelling e **dois assistentes Genie** (operacional e executivo)
+- ✅ **Anonimização de PII** na camada intermediária, conforme a LGPD
+
+> [!NOTE]
+> **Todos os dados são fictícios** e foram fornecidos pela dti. Os arquivos de dados **não fazem parte deste repositório**: ficam em um Volume do Unity Catalog.
+
+---
+
+## 📊 Resultados
+
+Lote de referência: **30/09/2026**
+
+<div align="center">
+
+| 🔢 Produto × CD avaliados | 🔴 Risco alto | 🟠 Risco médio | 🟢 Risco baixo |
+|:---:|:---:|:---:|:---:|
+| **2.039** | **209**<br><sub>170 já sem estoque</sub> | **631** | **1.199** |
+
+| 🧾 Itens de compra em aberto | ⏰ Atrasados | 🏭 Fornecedores |
+|:---:|:---:|:---:|
+| **1.357** | **385** | **58** |
+
+</div>
+
+**Destaques da análise:**
+
+- 🔍 **106 de 613 produtos** parecem seguros quando o estoque é somado na empresa, mas estão em falta em algum CD. Por isso o risco é calculado por **produto × CD**.
+- 🧹 A silver eliminou **2.565 ids duplicados**, corrigiu **88 datas absurdas** e **71 sinais trocados**, e descartou **90 movimentos sem produto**. Tudo medido no event log.
+- 📈 A previsão combinada reduziu o **viés de +8,5% para +0,9%** em relação à média móvel, com WAPE praticamente igual (veja [Previsão de demanda](#-previsão-de-demanda)).
+
+---
+
+## 🏗️ Arquitetura
+
+```mermaid
+flowchart LR
+    ERP[("🗄️ ERP Odoo<br/>Parquet")] --> VOL["📁 Volume UC<br/><code>raw/erp/carga=AAAA-MM-DD/</code>"]
+
+    subgraph PIPE["⚙️ Lakeflow Declarative Pipeline · pipeline_estoque"]
+        direction LR
+        B["🥉 Bronze<br/>21 streaming tables<br/>Auto Loader"]
+        S["🥈 Silver<br/>20 streaming tables + 1 MV<br/>AUTO CDC · 36 expectations"]
+        G["🥇 Gold<br/>7 materialized views"]
+        M["🤖 ML<br/>serie_demanda_semanal"]
+        B --> S --> G --> M
+    end
+
+    VOL --> B
+    M --> F["🔮 prever_demanda<br/>ai_forecast"]
+    F --> V["👁️ Views gold<br/>risco com previsão"]
+    G --> V
+
+    V --> D["📊 AI/BI Dashboard"]
+    V --> GE["💬 Genie"]
 ```
-ERP (Parquet) ─► Volume UC  /Volumes/desafio_estoque/raw/erp/carga=AAAA-MM-DD/<tabela>.parquet
-                     │
-     Lakeflow Declarative Pipeline (SQL)  — pipeline_estoque
-       bronze  21 streaming tables  (Auto Loader: read_files + arquivo de origem + data de ingestão)
-       silver  20 streaming tables via AUTO CDC (SCD 1; SCD 2 em fornecedor_produto) + 1 MV
-               35 expectations (WARN / DROP / FAIL), fuso America/Belem, nomes em português
-       gold    6 materialized views  (risco, compras abertas, demanda, fornecedores, contas a pagar)
-                     │
-     Lakeflow Job  job_estoque   (gatilho: chegada de arquivo no Volume)
-       receber_lote ─► lote_novo? ─► atualizar_pipeline ─► checar_qualidade ─► atualizar_dashboard
-                     │
-     AI/BI Dashboard "Risco de Ruptura"   ·   Genie "Assistente de Estoque"
-```
-
-## O que cada camada resolve
 
 | Camada | Recurso nativo | Destaques |
 |---|---|---|
-| Raw | Volume do Unity Catalog | Uma pasta por lote; Parquet como veio do ERP |
-| Bronze | Streaming tables + Auto Loader | Incremental de verdade (2ª execução escreve 0 linhas); `_arquivo_origem` liga a linhagem ao arquivo |
-| Silver | AUTO CDC + expectations | 2.565 ids duplicados eliminados; 88 datas absurdas corrigidas; 71 sinais corrigidos; 90 movimentos sem produto descartados — tudo medido no event log |
-| Gold | Materialized views | Classe de risco por produto × CD com motivo em texto, quantidade sugerida e próxima entrega |
-| Orquestração | Lakeflow Jobs | If/else por task value, retries, checagem de qualidade com `raise_error`, Repair run testado com lote ruim |
-| Consumo | AI/BI Dashboard, Genie | Dashboard validado contra a silver (170 / 385 / 542.282,5); Genie com glossário, exemplos e benchmarks |
+| **Raw** | Volume do Unity Catalog | Uma pasta por lote; Parquet exatamente como veio do ERP |
+| **Bronze** | Streaming tables + Auto Loader | Incremental de verdade (a 2ª execução escreve 0 linhas); `_arquivo_origem` liga a linhagem ao arquivo |
+| **Silver** | AUTO CDC + expectations | SCD 1 nos cadastros e movimentos, SCD 2 em `fornecedor_produto`; fuso `America/Belem`; nomes em português |
+| **Gold** | Materialized views | Risco, compras abertas, demanda diária, fornecedores, contas a pagar e resumo mensal em R$ |
+| **ML** | MV + tarefa SQL do Job | Série semanal sem buracos → previsão das próximas 4 semanas, uma "foto" por lote |
+| **Consumo** | AI/BI Dashboard, Genie | Lê apenas a gold; dashboard validado contra a silver |
 
-## Resultado no lote de 30/09/2026
+---
 
-2.039 combinações produto × CD · **209 risco alto** (170 já sem estoque) · 631 médio · 1.357 itens de compra em aberto, **385 atrasados**.
+## 🧩 O que cada camada resolve
 
-## Estrutura do repositório
+<details>
+<summary><b>🥉 Bronze: fidelidade à origem</b></summary>
 
-| Pasta | Conteúdo |
+<br>
+
+- 21 streaming tables com `read_files` (Auto Loader), uma por tabela do ERP
+- Nomes do Odoo preservados (em inglês) para rastreabilidade com o dicionário da dti
+- `timestampNtz` sem conversão: o Odoo grava em UTC sem fuso
+- Colunas técnicas de linhagem: arquivo de origem e data de ingestão
+
+</details>
+
+<details>
+<summary><b>🥈 Silver: qualidade e padronização</b></summary>
+
+<br>
+
+- **AUTO CDC** também nas tabelas de movimento: cada lote é uma foto, e o mesmo id volta com outro estado
+- **36 expectations** com `WARN`, `DROP` e `FAIL`, conforme a gravidade de cada problema
+- Quantidades negativas viram `abs()` + flag (o valor absoluto confere com `qty_delivered`)
+- Conversão de fuso para `America/Belem` e nomes de colunas em português
+- PII anonimizada aqui (veja [Privacidade](#-privacidade-lgpd))
+
+</details>
+
+<details>
+<summary><b>🥇 Gold: métricas de negócio prontas para consumo</b></summary>
+
+<br>
+
+A tabela central é `gold.risco_ruptura_produto_cd`:
+
+| Métrica | Fórmula |
 |---|---|
-| `pipelines/transformations/` | `bronze.sql`, `silver.sql`, `gold.sql` — código do pipeline |
-| `jobs/` | `01_receber_lote` (notebook), `02_checar_qualidade.sql`, guia do Job |
-| `sql/` | Setup do catálogo, função `fmt_numero_br` e checkpoints de cada camada (com valores esperados) |
-| `dashboard/` | Datasets, layout e consultas de validação contra a silver |
-| `genie/` | Instruções, consultas de exemplo e as 14 perguntas de benchmark |
-| `docs/` | Inventário e qualidade da origem, definições das métricas, registro de decisões (ADR) |
+| Demanda diária base | maior valor entre as médias de 28 e 90 dias (conservador) |
+| Estoque de segurança | z (95% → 1,65) × desvio diário × √prazo |
+| Ponto de reposição | demanda base × prazo + estoque de segurança |
+| Estoque projetado | disponível + compras que chegam no prazo − demanda base × prazo |
+| Quantidade sugerida | máx(ponto de reposição + demanda × 14 − posição de estoque, lote mínimo) |
 
-## Como reproduzir
+**Classe de risco:**
 
-1. `sql/00_setup_catalogo.sql` → catálogo, schemas e Volume.
-2. Subir os Parquet em `/Volumes/desafio_estoque/raw/erp/carga=2026-09-30/`.
-3. `sql/04_funcoes_gold.sql` → função usada pela gold.
-4. Criar o pipeline `pipeline_estoque` com os três arquivos de `pipelines/transformations/` e rodar.
-5. Conferir com `sql/01_…`, `02_…`, `03_checkpoint_gold.sql`.
-6. Criar o Job conforme `jobs/README_job.md`, o dashboard conforme `dashboard/README_dashboard.md` e o Genie conforme `genie/README_genie.md`.
+| Classe | Regra | Leitura para o gestor |
+|---|---|---|
+| 🔴 **Alto** | estoque disponível ≤ 0 **ou** projetado no prazo < 0 | já faltou, ou vai faltar antes que uma compra feita hoje chegue |
+| 🟠 **Médio** | posição < ponto de reposição **ou** projetado no horizonte < estoque de segurança | ainda dá tempo, mas precisa comprar agora |
+| 🟢 **Baixo** | demais casos | sem ação |
 
-## Documentação
+Cada motivo também existe isolado em colunas `fl_*`, e `ds_motivo_risco` traz a explicação em texto com os números.
 
-- [Inventário e qualidade dos dados](docs/01_inventario_e_qualidade.md)
-- [Definições de negócio e métricas](docs/02_definicoes_metricas.md)
-- [Registro de decisões (ADR)](docs/03_decisoes_adr.md)
+</details>
+
+---
+
+## 🔄 Orquestração
+
+O **pipeline transforma**; o **Job decide quando roda e se o lote passa**.
+
+```mermaid
+flowchart LR
+    T(["📥 Chegada de arquivo<br/>no Volume"]) --> R["receber_lote"]
+    R --> C{"lote_novo?"}
+    C -- "false" --> X(["⏹️ fim"])
+    C -- "true" --> P["atualizar_pipeline"]
+    P --> Q["checar_qualidade<br/><sub>descarte ≤ 5%</sub>"]
+    Q --> F["prever_demanda"]
+    F --> D["atualizar_dashboard"]
+    Q -. "❌ lote reprovado" .-> E(["📧 alerta + Repair run"])
+```
+
+- **If/else** a partir de um task value (`novo_lote`)
+- **Retries** nas tarefas sujeitas a falhas transitórias do serverless
+- **`checar_qualidade`** lê o event log e falha com `raise_error` se algum flow descartar mais que `limite_descarte`
+- **Repair run testado** com um lote propositalmente ruim (40% dos movimentos sem produto): o Job falha, a origem corrige, e o reparo reexecuta só as tarefas necessárias
+
+---
+
+## 🔮 Previsão de demanda
+
+A previsão roda com `ai_forecast` em uma **tarefa SQL do Job**, já que a função exige SQL warehouse e não roda dentro do pipeline. O pipeline só prepara a série (`ml.serie_demanda_semanal`): semanas fechadas na data de referência, zeros explícitos e início na primeira semana com venda.
+
+**Backtest de 4 semanas** contra a regra atual (média móvel da gold):
+
+| Modelo | WAPE | Viés |
+|---|:---:|:---:|
+| `ai_forecast` puro | 51,2% | −6,7% |
+| Média móvel (baseline) | **44,3%** | +8,5% |
+| **Combinado (produção)** | 45,3% | **+0,9%** |
+
+> [!IMPORTANT]
+> O modelo sozinho perdeu em todos os CDs e errava **para menos**, o que é perigoso quando o objetivo é evitar ruptura. A combinação empata no WAPE e praticamente zera o viés. Mesmo assim, a **classe oficial de risco continua pela média móvel**, que é auditável. A previsão aparece lado a lado em `gold.risco_ruptura_com_previsao`.
+
+Salvaguardas aplicadas: teto de 1,5 × a maior semana da série, e séries com menos de 8 semanas ficam com a média móvel. Só o teto levou o WAPE de 6.752% para 52,9% em produtos lançados no meio do ano (ADR 030).
+
+---
+
+## 📈 Consumo: Dashboard e Genie
+
+| Produto | Descrição |
+|---|---|
+| **📊 Dashboard "Estoque que vende"** | Narrativa em 5 capítulos, um por página: o problema, onde dói, por quê, o que vem aí (previsão) e o que fazer (comprar, transferir, cobrar) |
+| **💬 Genie "Assistente de Estoque"** | Restrito às tabelas gold, com glossário, consultas de exemplo e **14 perguntas de benchmark** |
+| **💬 Genie executivo** | 3 objetos e respostas curtas, com resumo final em markdown para o gestor |
+
+O dashboard foi **validado contra a silver** (170 combinações sem estoque / 385 compras atrasadas / 542.282,5 unidades em estoque disponível) com as consultas de `dashboard/validacao_dashboard.sql`.
+
+---
+
+## 🔒 Privacidade (LGPD)
+
+Mesmo com dados fictícios, campos que simulam dados pessoais são tratados como PII:
+
+- **Anonimizados na silver** (transformação, não apenas máscara na leitura): pessoa física vira `Pessoa <id>`, documento vira hash SHA-256 (duplicados continuam detectáveis), contato e endereço não passam
+- **Expectation `FAIL`** garante que nenhuma pessoa física saia com nome
+- **`GRANT` por camada**: consumidores leem só a gold; a bronze, com o dado original, só o dono
+- **Tags `pii = true`** por coluna no Unity Catalog
+- Genie e dashboard **nunca** acessam tabelas com PII
+
+---
+
+## 🛠️ Stack
+
+| Categoria | Tecnologia |
+|---|---|
+| Plataforma | Databricks Free Edition (serverless) |
+| Governança | Unity Catalog (catálogo, Volumes, tags, GRANTs) |
+| Armazenamento | Delta Lake |
+| Transformação | Lakeflow Declarative Pipelines (SQL), Auto Loader, AUTO CDC |
+| Orquestração | Lakeflow Jobs (gatilho por chegada de arquivo) |
+| Machine Learning | `ai_forecast` (Databricks SQL AI Functions) |
+| Visualização | AI/BI Dashboards, AI/BI Genie |
+
+---
+
+## 📁 Estrutura do repositório
+
+```
+desafio-dti/
+├── 📂 pipelines/transformations/   # Código do pipeline: Bronze, Silver, Gold e ML (SQL)
+├── 📂 jobs/                        # Tarefas do Job e guia de criação
+│   ├── 01_receber_lote.py          #   detecta lote novo (notebook)
+│   ├── 02_checar_qualidade.sql     #   barra lotes com descarte acima do limite
+│   └── 03_prever_demanda.sql       #   inferência com ai_forecast
+├── 📂 sql/                         # Setup do catálogo, funções, privacidade, ML e checkpoints
+├── 📂 dashboard/                   # Datasets, layout (.lvdash.json) e validação
+├── 📂 genie/                       # Instruções, exemplos SQL e benchmarks
+└── 📂 docs/                        # Inventário, métricas e registro de decisões (ADR)
+```
+
+---
+
+## 🚀 Como reproduzir
+
+### Pré-requisitos
+
+- Conta no [Databricks Free Edition](https://www.databricks.com/learn/free-edition)
+- Arquivos Parquet do ERP fornecidos pela dti (não versionados)
+
+### Passo a passo
+
+| # | Etapa | Arquivo |
+|:---:|---|---|
+| 1 | Criar catálogo, schemas e Volume | `sql/00_setup_catalogo.sql` |
+| 2 | Subir os Parquet em `/Volumes/desafio_estoque/raw/erp/carga=2026-09-30/` | — |
+| 3 | Criar a função de formatação usada pela gold | `sql/04_funcoes_gold.sql` |
+| 4 | Criar o pipeline `pipeline_estoque` com os arquivos de `pipelines/transformations/` e rodar | `Bronze.sql` · `Silver.sql` · `Gold.sql` · `Ml.sql` |
+| 5 | Conferir cada camada com os valores esperados | `sql/01_…` · `02_…` · `03_checkpoint_gold.sql` |
+| 6 | Aplicar privacidade e metadados do catálogo | `sql/05_privacidade_e_catalogo.sql` |
+| 7 | Rodar o backtest e criar as views com previsão | `sql/06_ml_previsao_demanda.sql` |
+| 8 | Criar o Job `job_estoque` | [`jobs/README_job.md`](jobs/README_job.md) |
+| 9 | Criar o dashboard | [`dashboard/README_dashboard_storytelling.md`](dashboard/README_dashboard_storytelling.md) |
+| 10 | Criar os espaços Genie | [`genie/README_genie.md`](genie/README_genie.md) · [`genie/README_genie_executivo.md`](genie/README_genie_executivo.md) |
+
+> [!TIP]
+> Deixe o gatilho de chegada de arquivo **pausado** fora das demonstrações para economizar a cota diária do Free Edition. No dia a dia, use **Run now**.
+
+---
+
+## 📚 Documentação
+
+| Documento | Conteúdo |
+|---|---|
+| [📋 Inventário e qualidade dos dados](docs/01_inventario_e_qualidade.md) | Tabelas por módulo, armadilhas da origem e problemas que viraram expectations |
+| [📐 Definições de negócio e métricas](docs/02_definicoes_metricas.md) | Pergunta central, decisões, fórmulas e regras de classe de risco |
+| [🧭 Registro de decisões (ADR)](docs/03_decisoes_adr.md) | 31 decisões de arquitetura com motivo e consequência |
+| [⚙️ Guia do Job](jobs/README_job.md) | Criação passo a passo, checkpoints e teste de Repair run |
+| [❓ Benchmarks do Genie](genie/benchmarks.md) | Perguntas do gestor de estoque usadas para avaliar o assistente |
+
+---
+
+## 👤 Autor
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/antonioheitorga">
+        <img src="https://github.com/antonioheitorga.png" width="100px;" alt="Foto de perfil"/><br>
+        <sub><b>@antonioheitorga</b></sub>
+      </a>
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+
+<sub>Desenvolvido para o desafio **dti digital × Databricks** · CESUPA 2026.2</sub>
+
+</div>
