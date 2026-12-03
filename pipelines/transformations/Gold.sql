@@ -77,9 +77,9 @@ SELECT
   sum(CASE WHEN i.fl_bonificacao THEN i.qtd_pedida ELSE 0 END) AS qtd_bonificada,
   sum(i.vl_subtotal)                        AS vl_vendido
 FROM desafio_estoque.silver.item_pedido_venda i
-JOIN desafio_estoque.silver.pedido_venda pv       ON pv.id_pedido_venda = i.id_pedido_venda
-JOIN desafio_estoque.silver.produto_variante v    ON v.id_produto = i.id_produto
-JOIN desafio_estoque.silver.produto_modelo m      ON m.id_modelo = v.id_modelo
+JOIN desafio_estoque.silver.pedido_venda pv     ON pv.id_pedido_venda = i.id_pedido_venda
+JOIN desafio_estoque.silver.produto_variante v  ON v.id_produto = i.id_produto
+JOIN desafio_estoque.silver.produto_modelo m    ON m.id_modelo = v.id_modelo
 JOIN desafio_estoque.silver.centro_distribuicao cd ON cd.id_cd = pv.id_cd
 WHERE pv.fl_confirmado
   AND m.fl_controla_estoque
@@ -393,3 +393,39 @@ SELECT
   fl_em_ruptura, fl_falta_antes_reposicao, fl_abaixo_ponto_reposicao, fl_projetado_abaixo_seguranca,
   fl_depende_compra_atrasada, fl_sem_compra_aberta, fl_demanda_acelerando, fl_teve_falta_recente
 FROM classe;
+
+
+-- ---------------------------------------------------------------------
+-- resumo_mensal_cd: o "capítulo 1" da história (quanto a falta de estoque já custou)
+-- ---------------------------------------------------------------------
+CREATE OR REFRESH MATERIALIZED VIEW desafio_estoque.gold.resumo_mensal_cd (
+  CONSTRAINT nivel_servico_valido EXPECT (pc_nivel_servico BETWEEN 0 AND 100)
+)
+COMMENT 'GOLD · vendas · Uma linha por mês e CD. vl_pedido = valor pedido em vendas confirmadas. Venda não atendida = quantidade pedida e não entregue × preço praticado na própria venda, só para pedidos com mais de 7 dias na data de referência (os recentes ainda podem ser entregues). pc_nivel_servico = % da quantidade pedida (pedidos maduros) que foi entregue.'
+TBLPROPERTIES ('camada' = 'gold', 'dominio' = 'vendas')
+AS
+WITH ref AS (SELECT max(dt_referencia) AS dt_referencia FROM desafio_estoque.silver.saldo_estoque),
+base AS (
+  SELECT d.*,
+         d.dt_demanda <= date_sub(r.dt_referencia, 7) AS fl_pedido_maduro,
+         r.dt_referencia
+  FROM desafio_estoque.gold.fato_demanda_diaria d
+  CROSS JOIN ref r
+  WHERE d.dt_demanda <= r.dt_referencia
+)
+SELECT
+  CAST(date_trunc('MONTH', dt_demanda) AS DATE)                                          AS dt_mes,
+  id_cd, sg_cd, nm_cd,
+  count(DISTINCT id_produto)                                                             AS nr_produtos_vendidos,
+  sum(nr_pedidos)                                                                        AS nr_pedidos,
+  sum(qtd_demandada)                                                                     AS qtd_demandada,
+  sum(qtd_entregue)                                                                      AS qtd_entregue,
+  round(sum(vl_vendido), 2)                                                              AS vl_pedido,
+  sum(CASE WHEN fl_pedido_maduro THEN qtd_nao_entregue ELSE 0 END)                       AS qtd_nao_atendida,
+  round(sum(CASE WHEN fl_pedido_maduro
+                 THEN qtd_nao_entregue * vl_vendido / nullif(qtd_demandada, 0) ELSE 0 END), 2) AS vl_venda_nao_atendida,
+  round(100 * (1 - sum(CASE WHEN fl_pedido_maduro THEN qtd_nao_entregue ELSE 0 END)
+                 / nullif(sum(CASE WHEN fl_pedido_maduro THEN qtd_demandada ELSE 0 END), 0)), 1) AS pc_nivel_servico,
+  max(dt_referencia)                                                                     AS dt_referencia
+FROM base
+GROUP BY ALL;
