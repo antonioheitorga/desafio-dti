@@ -228,9 +228,38 @@ Salvaguardas aplicadas: teto de 1,5 × a maior semana da série, e séries com m
 
 ## 📈 Consumo: Dashboard e Genie
 
+### 📊 Dashboards
+
+Todos os dashboards são **AI/BI Dashboards** que leem apenas a camada gold e são atualizados pelo Job a cada lote.
+
+| Dashboard | Páginas | Foco |
+|---|---|---|
+| **Risco de Ruptura** | Visão geral · Compras e fornecedores · Demanda | Versão técnica original ([`Risco de Ruptura.lvdash.json`](dashboard/Risco%20de%20Ruptura.lvdash.json)) |
+| **Risco de Ruptura · Melhorado** | Visão Geral · Compras e fornecedores · Demanda | Prioridade de reposição por produto × CD, com motivo e quantidade a comprar |
+| **Risco de Ruptura · Atualizado** | Visão Geral · Fornecedores · CDs e Demanda | Ações recomendadas ordenadas por risco e giro, com risco médio na mesma lista |
+| **Estoque que vende** (storytelling) | 5 capítulos | O problema, onde dói, por quê, o que vem aí (previsão) e o que fazer ([guia](dashboard/README_dashboard_storytelling.md)) |
+
+As versões Melhorado e Atualizado abrem com os mesmos indicadores: **170** em ruptura agora, **209** em risco alto, **631** em risco médio e **169** em risco com compra atrasada.
+
+<details>
+<summary><b>🖼️ Ver prints</b></summary>
+
+<br>
+
+**Risco de Ruptura · Melhorado**
+
+![Dashboard Risco de Ruptura Melhorado](docs/img/dashboard-risco-melhorado.png)
+
+**Risco de Ruptura · Atualizado**
+
+![Dashboard Risco de Ruptura Atualizado](docs/img/dashboard-risco-atualizado.png)
+
+</details>
+
+### 💬 Genie e demais produtos
+
 | Produto | Descrição |
 |---|---|
-| **📊 Dashboard "Estoque que vende"** | Narrativa em 5 capítulos, um por página: o problema, onde dói, por quê, o que vem aí (previsão) e o que fazer (comprar, transferir, cobrar) |
 | **💬 Genie "Assistente de Estoque"** | Restrito às tabelas gold, com glossário, consultas de exemplo e **14 perguntas de benchmark** |
 | **💬 Genie executivo** | 3 objetos e respostas curtas, com resumo final em markdown para o gestor |
 | **🤖 Agente "Analista de Estoque"** | Genie em modo Agent que cruza a regra do ERP com a previsão do modelo de ML ([detalhes abaixo](#-agente-genie-analista-de-estoque)) |
