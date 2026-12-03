@@ -38,12 +38,13 @@
 - [Orquestração](#-orquestração)
 - [Previsão de demanda](#-previsão-de-demanda)
 - [Consumo: Dashboard e Genie](#-consumo-dashboard-e-genie)
+- [Agente Genie: Analista de Estoque](#-agente-genie-analista-de-estoque)
 - [Privacidade (LGPD)](#-privacidade-lgpd)
 - [Stack](#-stack)
 - [Estrutura do repositório](#-estrutura-do-repositório)
 - [Como reproduzir](#-como-reproduzir)
 - [Documentação](#-documentação)
-- [Autor](#-autor)
+- [Autores](#-autores)
 
 ---
 
@@ -232,8 +233,104 @@ Salvaguardas aplicadas: teto de 1,5 × a maior semana da série, e séries com m
 | **📊 Dashboard "Estoque que vende"** | Narrativa em 5 capítulos, um por página: o problema, onde dói, por quê, o que vem aí (previsão) e o que fazer (comprar, transferir, cobrar) |
 | **💬 Genie "Assistente de Estoque"** | Restrito às tabelas gold, com glossário, consultas de exemplo e **14 perguntas de benchmark** |
 | **💬 Genie executivo** | 3 objetos e respostas curtas, com resumo final em markdown para o gestor |
+| **🤖 Agente "Analista de Estoque"** | Genie em modo Agent que cruza a regra do ERP com a previsão do modelo de ML ([detalhes abaixo](#-agente-genie-analista-de-estoque)) |
 
 O dashboard foi **validado contra a silver** (170 combinações sem estoque / 385 compras atrasadas / 542.282,5 unidades em estoque disponível) com as consultas de `dashboard/validacao_dashboard.sql`.
+
+---
+
+## 🤖 Agente Genie: Analista de Estoque
+
+Um espaço Genie em modo **Agent** que conversa com o gestor em linguagem natural sobre risco de ruptura, **previsão de demanda do modelo de ML**, compras e fornecedores. É a ponte entre o modelo e quem toma a decisão: o gestor não precisa abrir tabelas nem saber SQL.
+
+> *"Responde em linguagem natural sobre risco de ruptura, previsão de demanda (modelo de ML), compras e fornecedores da Distribuidora Igarapé. Digite **encerrar** para receber o relatório da conversa."*
+
+### Como o agente decide de onde tirar a resposta
+
+```mermaid
+flowchart LR
+    U(["🧑‍💼 Pergunta do gestor"]) --> A{"🤖 Agente"}
+    A -- "Por que está em risco?<br/>Quanto comprar?" --> R["risco_ruptura_produto_cd<br/><sub>regra do ERP</sub>"]
+    A -- "Vai faltar?<br/>Quanto vai vender?" --> P["risco_ruptura_previsto<br/>previsao_demanda<br/><sub>modelo de ML</sub>"]
+    A -- "Fornecedores" --> F["desempenho_fornecedor<br/>compras_abertas"]
+    R --> S["💬 Conclusão + números<br/>+ recomendação prática"]
+    P --> S
+    F --> S
+    A -- "encerrar" --> REL["📝 Relatório em Markdown"]
+```
+
+O agente tem acesso a **8 tabelas da camada gold** e a nenhuma tabela com dados pessoais:
+
+| Tema | Tabelas |
+|---|---|
+| Risco atual (regra do ERP) | `risco_ruptura_produto_cd` |
+| Previsão (modelo de ML) | `risco_ruptura_previsto`, `previsao_demanda` |
+| Demanda e produtos | `fato_demanda_diaria`, `dim_produto` |
+| Compras e fornecedores | `compras_abertas`, `desempenho_fornecedor`, `contas_pagar_fornecedor` |
+
+### Modelo de ML × regra do ERP
+
+O ponto central do agente é **comparar a demanda prevista pelo modelo com a regra do ERP** (maior entre as médias de 28 e 90 dias) e traduzir a diferença em ação. A diferença varia por produto, CD e data, então o agente não assume uma direção fixa: ele calcula a diferença como **(modelo ÷ ERP − 1)** e interpreta pelo número.
+
+| Situação | Leitura | Ação sugerida |
+|---|---|---|
+| 📈 Modelo **maior** que o ERP | O ERP está **subestimando** a demanda | Risco de faltar produto → **comprar mais** |
+| 📉 Modelo **menor** que o ERP | O ERP está **superestimando** a demanda | Risco de estoque parado → **comprar menos** |
+
+Para perguntas sobre o futuro ("vai faltar?", "próximas semanas"), o agente usa o **risco previsto**: estoque mais compras em aberto não cobrem o prazo de entrega do fornecedor quando a demanda é a prevista pelo modelo.
+
+<details>
+<summary><b>📏 Regras que o agente segue</b></summary>
+
+<br>
+
+- **Data de referência:** "hoje" e "agora" significam a data de corte do ERP (`dt_referencia`), nunca a data do sistema
+- **Grão:** risco sempre por produto **e** por CD; sem CD na pergunta, considera os quatro
+- **Explicação do risco:** cita estoque disponível, demanda diária, prazo de entrega e compra em aberto
+- **Quanto comprar:** usa a quantidade sugerida de compra da gold
+- **Busca de produto:** por trecho do nome, sem precisar do código
+- **Ordenação:** riscos mais graves primeiro, depois maior demanda
+- **Fornecedores:** histórico (atraso médio, % no prazo) separado do que está pendente agora
+- **Glossário embutido:** CD, ruptura, cobertura, giro e lead time têm a mesma definição da gold
+
+</details>
+
+<details>
+<summary><b>💬 Estilo de resposta</b></summary>
+
+<br>
+
+- Começa com a **conclusão em 1 ou 2 frases** e depois explica em texto corrido, como um analista falando com o gestor
+- Números sempre no **formato brasileiro** (1.250 unidades · 3,5 dias · R$ 12.430,00)
+- Evita tabelas: só quando pedido ou com mais de 5 itens, e mesmo assim mostra só as 5 linhas principais
+- Não expõe nomes técnicos de colunas
+- Toda resposta com risco termina com uma **recomendação prática** (ex.: *"Sugiro comprar 800 unidades hoje para o CD BEL"*)
+
+</details>
+
+### Perguntas sugeridas
+
+- 🔮 *Quais produtos o modelo prevê que vão faltar nas próximas duas semanas?*
+- ⚖️ *Compare a demanda prevista pelo modelo com a regra do ERP.*
+- 🏬 *Me resume a situação do CD Belém.*
+- 🚚 *Quais fornecedores mais atrasam e o que tenho pendente com eles?*
+
+### Relatório de encerramento
+
+Ao receber **"encerrar"**, **"resumo final"** ou **"gerar relatório"**, o agente não consulta dados novos e devolve um relatório em Markdown pronto para copiar:
+
+```markdown
+# Relatório da conversa – Distribuidora Igarapé
+**Data de referência dos dados:** 30/09/2026
+
+## Perguntas e respostas
+### <pergunta>
+<resposta resumida em 2 a 4 frases, com os números principais>
+
+## Principais riscos identificados
+## Ações recomendadas
+- <produto> · <CD> · <ação>
+```
 
 ---
 
@@ -319,7 +416,7 @@ desafio-dti/
 
 ---
 
-## 👤 Autor
+## 👥 Autores
 
 <table>
   <tr>
@@ -327,6 +424,12 @@ desafio-dti/
       <a href="https://github.com/antonioheitorga">
         <img src="https://github.com/antonioheitorga.png" width="100px;" alt="Foto de perfil"/><br>
         <sub><b>@antonioheitorga</b></sub>
+      </a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/paulorsf29">
+        <img src="https://github.com/paulorsf29.png" width="100px;" alt="Foto de perfil"/><br>
+        <sub><b>@paulorsf29</b></sub>
       </a>
     </td>
   </tr>
