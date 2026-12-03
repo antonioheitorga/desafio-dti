@@ -61,7 +61,7 @@ Para isso, construí um lakehouse completo usando apenas recursos nativos do Dat
 - ✅ **Classe de risco explicável** por produto × CD, com motivo em texto e quantidade sugerida de compra
 - ✅ **Orquestração orientada a eventos**, que barra lotes ruins antes de chegarem ao dashboard
 - ✅ **Previsão de demanda** com `ai_forecast`, validada por backtest contra a regra atual
-- ✅ **Dashboard AI/BI** em formato storytelling e **dois assistentes Genie** (operacional e executivo)
+- ✅ **Dashboard AI/BI** em formato storytelling e **assistentes Genie** (operacional, executivo e um agente de análise)
 - ✅ **Anonimização de PII** na camada intermediária, conforme a LGPD
 
 > [!NOTE]
@@ -222,7 +222,7 @@ A previsão roda com `ai_forecast` em uma **tarefa SQL do Job**, já que a funç
 > [!IMPORTANT]
 > O modelo sozinho perdeu em todos os CDs e errava **para menos**, o que é perigoso quando o objetivo é evitar ruptura. A combinação empata no WAPE e praticamente zera o viés. Mesmo assim, a **classe oficial de risco continua pela média móvel**, que é auditável. A previsão aparece lado a lado em `gold.risco_ruptura_com_previsao`.
 
-Salvaguardas aplicadas: teto de 1,5 × a maior semana da série, e séries com menos de 8 semanas ficam com a média móvel. Só o teto levou o WAPE de 6.752% para 52,9% em produtos lançados no meio do ano (ADR 030).
+Salvaguardas aplicadas: teto de 1,5 × a maior semana da série, e séries com menos de 8 semanas ficam com a média móvel. O teto levou o WAPE geral de 6.752% para 52,9%, e cortar os zeros anteriores ao lançamento dos produtos levou a 51,2% (ADR 030).
 
 ---
 
@@ -262,7 +262,7 @@ As versões Melhorado e Atualizado abrem com os mesmos indicadores: **170** em r
 |---|---|
 | **💬 Genie "Assistente de Estoque"** | Restrito às tabelas gold, com glossário, consultas de exemplo e **14 perguntas de benchmark** |
 | **💬 Genie executivo** | 3 objetos e respostas curtas, com resumo final em markdown para o gestor |
-| **🤖 Agente "Analista de Estoque"** | Genie em modo Agent que cruza a regra do ERP com a previsão do modelo de ML ([detalhes abaixo](#-agente-genie-analista-de-estoque)) |
+| **🤖 Agente "Analista de Estoque"** | Genie em modo Agent que cruza a regra atual (média móvel da gold) com a previsão do modelo de ML ([detalhes abaixo](#-agente-genie-analista-de-estoque)) |
 
 O dashboard foi **validado contra a silver** (170 combinações sem estoque / 385 compras atrasadas / 542.282,5 unidades em estoque disponível) com as consultas de `dashboard/validacao_dashboard.sql`.
 
@@ -279,8 +279,8 @@ Um espaço Genie em modo **Agent** que conversa com o gestor em linguagem natura
 ```mermaid
 flowchart LR
     U(["🧑‍💼 Pergunta do gestor"]) --> A{"🤖 Agente"}
-    A -- "Por que está em risco?<br/>Quanto comprar?" --> R["risco_ruptura_produto_cd<br/><sub>regra do ERP</sub>"]
-    A -- "Vai faltar?<br/>Quanto vai vender?" --> P["risco_ruptura_previsto<br/>previsao_demanda<br/><sub>modelo de ML</sub>"]
+    A -- "Por que está em risco?<br/>Quanto comprar?" --> R["risco_ruptura_produto_cd<br/><sub>regra atual</sub>"]
+    A -- "Vai faltar?<br/>Dá para transferir?" --> P["risco_ruptura_com_previsao<br/>oportunidade_transferencia_cd<br/><sub>previsão combinada</sub>"]
     A -- "Fornecedores" --> F["desempenho_fornecedor<br/>compras_abertas"]
     R --> S["💬 Conclusão + números<br/>+ recomendação prática"]
     P --> S
@@ -292,21 +292,21 @@ O agente tem acesso a **8 tabelas da camada gold** e a nenhuma tabela com dados 
 
 | Tema | Tabelas |
 |---|---|
-| Risco atual (regra do ERP) | `risco_ruptura_produto_cd` |
-| Previsão (modelo de ML) | `risco_ruptura_previsto`, `previsao_demanda` |
+| Risco atual (média móvel da gold) | `risco_ruptura_produto_cd` |
+| Previsão (ai_forecast + média móvel) | `risco_ruptura_com_previsao`, `oportunidade_transferencia_cd` |
 | Demanda e produtos | `fato_demanda_diaria`, `dim_produto` |
 | Compras e fornecedores | `compras_abertas`, `desempenho_fornecedor`, `contas_pagar_fornecedor` |
 
-### Modelo de ML × regra do ERP
+### Modelo de ML × regra atual
 
-O ponto central do agente é **comparar a demanda prevista pelo modelo com a regra do ERP** (maior entre as médias de 28 e 90 dias) e traduzir a diferença em ação. A diferença varia por produto, CD e data, então o agente não assume uma direção fixa: ele calcula a diferença como **(modelo ÷ ERP − 1)** e interpreta pelo número.
+O ponto central do agente é **comparar a demanda prevista pelo modelo com a regra atual**, calculada na gold a partir dos dados do ERP (maior entre as médias móveis de 28 e 90 dias) e traduzir a diferença em ação. A diferença varia por produto, CD e data, então o agente não assume uma direção fixa: ele calcula a diferença como **(modelo ÷ regra atual − 1)** e interpreta pelo número.
 
 | Situação | Leitura | Ação sugerida |
 |---|---|---|
-| 📈 Modelo **maior** que o ERP | O ERP está **subestimando** a demanda | Risco de faltar produto → **comprar mais** |
-| 📉 Modelo **menor** que o ERP | O ERP está **superestimando** a demanda | Risco de estoque parado → **comprar menos** |
+| 📈 Modelo **maior** que a regra atual | A regra atual está **subestimando** a demanda | Risco de faltar produto → **comprar mais** |
+| 📉 Modelo **menor** que a regra atual | A regra atual está **superestimando** a demanda | Risco de estoque parado → **comprar menos** |
 
-Para perguntas sobre o futuro ("vai faltar?", "próximas semanas"), o agente usa o **risco previsto**: estoque mais compras em aberto não cobrem o prazo de entrega do fornecedor quando a demanda é a prevista pelo modelo.
+Para perguntas sobre o futuro ("vai faltar?", "próximas semanas"), o agente usa `risco_ruptura_com_previsao`: o risco por produto × CD recalculado com a **demanda prevista** (combinação do `ai_forecast` com a média móvel, ADR 031), ao lado da classe oficial, com o impacto em R$ e o motivo em texto. Quando um CD está em falta e outro tem sobra do mesmo produto, `oportunidade_transferencia_cd` sugere a **transferência entre CDs** antes de uma nova compra.
 
 <details>
 <summary><b>📏 Regras que o agente segue</b></summary>
@@ -340,7 +340,7 @@ Para perguntas sobre o futuro ("vai faltar?", "próximas semanas"), o agente usa
 ### Perguntas sugeridas
 
 - 🔮 *Quais produtos o modelo prevê que vão faltar nas próximas duas semanas?*
-- ⚖️ *Compare a demanda prevista pelo modelo com a regra do ERP.*
+- ⚖️ *Compare a demanda prevista pelo modelo com a regra atual.*
 - 🏬 *Me resume a situação do CD Belém.*
 - 🚚 *Quais fornecedores mais atrasam e o que tenho pendente com eles?*
 
@@ -468,6 +468,12 @@ desafio-dti/
       <a href="https://github.com/Rafael-V-N">
         <img src="https://github.com/Rafael-V-N.png" width="100px;" alt="Foto de perfil"/><br>
         <sub><b>@Rafael-V-N</b></sub>
+      </a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/11Vdamas">
+        <img src="https://github.com/11Vdamas.png" width="100px;" alt="Foto de perfil"/><br>
+        <sub><b>@11Vdamas</b></sub>
       </a>
     </td>
   </tr>
