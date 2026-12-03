@@ -22,7 +22,7 @@
 [Resultados](#-resultados) •
 [Arquitetura](#%EF%B8%8F-arquitetura) •
 [Previsão de demanda](#-previsão-de-demanda) •
-[Como reproduzir](#-como-reproduzir) •
+[Como executar](#-como-executar) •
 [Documentação](#-documentação)
 
 </div>
@@ -42,7 +42,7 @@
 - [Privacidade (LGPD)](#-privacidade-lgpd)
 - [Stack](#-stack)
 - [Estrutura do repositório](#-estrutura-do-repositório)
-- [Como reproduzir](#-como-reproduzir)
+- [Como executar](#-como-executar)
 - [Documentação](#-documentação)
 - [Autores](#-autores)
 
@@ -406,12 +406,15 @@ desafio-dti/
 
 ---
 
-## 🚀 Como reproduzir
+## 🚀 Como executar
+
+> [!WARNING]
+> Os dados foram cedidos pela dti **exclusivamente para a disciplina** e não são públicos: eles não estão neste repositório e não podem ser solicitados. O passo a passo abaixo serve para quem tem acesso a eles e como documentação da ordem em que o ambiente foi montado.
 
 ### Pré-requisitos
 
 - Conta no [Databricks Free Edition](https://www.databricks.com/learn/free-edition)
-- Arquivos Parquet do ERP fornecidos pela dti (não versionados)
+- Acesso aos arquivos Parquet do ERP da disciplina
 
 ### Passo a passo
 
